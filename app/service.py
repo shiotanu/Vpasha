@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 import struct
 import tempfile
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -69,13 +70,25 @@ class ImportResult:
 class PhotoService:
     def __init__(self, db: PhotoDB, thumb_dir: Path):
         self.db = db
+        self._import_lock = threading.Lock()
         self.thumb_dir = Path(thumb_dir)
         self.thumb_dir.mkdir(parents=True, exist_ok=True)
 
     # -- 取り込み --------------------------------------------------------
     def import_file(self, src: Path, storage: StorageBackend,
-                    *, free_only: bool = True) -> str:
-        """1枚取り込む。戻り値: imported / duplicate / failed"""
+                    *, free_only: bool = True,
+                    display_name: str | None = None) -> str:
+        """1枚取り込む。戻り値: imported / duplicate / failed
+
+        同時取り込み（監視+手動など）で競合しないよう直列化する。
+        """
+        with self._import_lock:
+            return self._import_file_locked(src, storage, free_only=free_only,
+                                            display_name=display_name)
+
+    def _import_file_locked(self, src: Path, storage: StorageBackend,
+                            *, free_only: bool = True,
+                            display_name: str | None = None) -> str:
         src = Path(src)
         digest = sha256_file(src)
         size = src.stat().st_size
@@ -88,11 +101,23 @@ class PhotoService:
         else:
             pid = photo["id"]
             existing = self.db.get_copy(pid, storage.storage_id)
-            if existing and existing["status"] == "done" and storage.exists(existing["key"]):
-                return "duplicate"
+            if existing and existing["status"] == "done":
+                stored = storage.stat(existing["key"])
+                if stored is not None and stored.sha256 == digest \
+                        and stored.size == size:
+                    return "duplicate"
+                if stored is not None:
+                    # 保存済みコピーが壊れている。上書きせず、失敗として記録する
+                    # （元画像は保持され、利用者が対処を選べる）。
+                    self.db.set_copy(pid, storage.storage_id, existing["key"],
+                                     "failed",
+                                     "保存済みコピーの整合性不一致（上書きしていません）")
+                    self.db.log("copy_corrupt", f"{src.name}: {existing['key']}")
+                    return "failed"
+                # コピーが消えている場合は下で再コピーする（再起動時の整合性回復）
 
         taken = self.db.get_photo(pid)["taken_at"]
-        key = f"{taken[:4]}/{taken[5:7]}/{digest[:12]}_{src.name}"
+        key = f"{taken[:4]}/{taken[5:7]}/{digest[:12]}_{display_name or src.name}"
         try:
             storage.check_can_store(size, free_only=free_only)
             stored = storage.put_file(src, key)
@@ -137,7 +162,24 @@ class PhotoService:
                      *, free_only: bool = True) -> ImportResult:
         """中断・失敗した保存の再開。元画像が残っているものだけ再試行する。"""
         result = ImportResult()
-        for row in self.db.failed_copies(storage.storage_id):
+        # 再起動時の整合性: done 記録なのに実体が無いものは failed に戻して再試行対象へ。
+        # 実体があるが壊れているものは上書きせず、エラーとして報告だけする。
+        for row in self.db.done_copies(storage.storage_id):
+            stored = storage.stat(row["copy_key"])
+            if stored is None:
+                self.db.set_copy(row["id"], storage.storage_id, row["copy_key"],
+                                 "failed", "保存済みコピーが見つかりません")
+            elif stored.sha256 != row["sha256"] or stored.size != row["size"]:
+                result.failed += 1
+                result.errors.append(
+                    f"保存済みコピーの整合性不一致（上書きしていません）: {row['filename']}")
+        targets = self.db.failed_copies(storage.storage_id)
+        # 登録直後の中断などでコピー記録自体が無い写真も再開対象にする
+        seen_ids = {r["id"] for r in targets}
+        for row in self.db.photos_without_copy(storage.storage_id):
+            if row["id"] not in seen_ids:
+                targets.append(row)
+        for row in targets:
             src = Path(row["source_path"])
             if not src.is_file():
                 result.failed += 1
@@ -175,7 +217,8 @@ class PhotoService:
             tmp = Path(tf.name)
         try:
             # import_file はハッシュで同一写真と判定し、移行先へコピー+照合する
-            return self.import_file(tmp, dst_storage, free_only=free_only)
+            return self.import_file(tmp, dst_storage, free_only=free_only,
+                                    display_name=photo["filename"])
         finally:
             tmp.unlink(missing_ok=True)
 
@@ -214,7 +257,7 @@ class PhotoService:
                 # Pillow が無い環境では原寸をそのまま返す（KNOWN_ISSUES に明記）
                 return src if tmp_src is None else None
         finally:
-            if tmp_src is not None and thumb.is_file():
+            if tmp_src is not None:
                 tmp_src.unlink(missing_ok=True)
 
     def cache_status(self) -> dict:

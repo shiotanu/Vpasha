@@ -20,7 +20,7 @@ class FolderWatcher:
         self.on_new_file = on_new_file
         self.interval = interval
         self._seen: dict[str, tuple[int, float]] = {}
-        self._pending: dict[str, int] = {}
+        self._pending: dict[str, tuple[int, float]] = {}
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._primed = False
@@ -48,15 +48,17 @@ class FolderWatcher:
             self._primed = True
             return []
         ready: list[Path] = []
-        for path_str, (size, _mtime) in snap.items():
-            if path_str in self._seen:
+        for path_str, (size, mtime) in snap.items():
+            if self._seen.get(path_str) == (size, mtime):
                 continue
-            if self._pending.get(path_str) == size and size > 0:
+            # サイズだけでなく更新時刻も安定して初めて完成とみなす。
+            # 通知後に内容が変わった（書き込み再開等）場合も再通知する。
+            if self._pending.get(path_str) == (size, mtime) and size > 0:
                 ready.append(Path(path_str))
                 self._seen[path_str] = snap[path_str]
                 self._pending.pop(path_str, None)
             else:
-                self._pending[path_str] = size
+                self._pending[path_str] = (size, mtime)
         for path_str in list(self._pending):
             if path_str not in snap:
                 self._pending.pop(path_str, None)

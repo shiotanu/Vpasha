@@ -145,7 +145,16 @@ class LocalStorage(StorageBackend):
                 shutil.copyfileobj(inp, out, 1024 * 1024)
                 out.flush()
                 os.fsync(out.fileno())
-            os.replace(tmp, dest)
+            # os.replace は競合相手の完成品を上書きし得るため使わない。
+            # ハードリンクで「無ければ作る」を原子的に行う（同一フォルダ内）。
+            try:
+                os.link(tmp, dest)
+            except FileExistsError:
+                if sha256_file(dest) == src_hash:
+                    return StoredObject(key, dest.stat().st_size, src_hash)
+                raise StorageConflict(
+                    f"既存ファイルと内容が異なります（上書きしません）: {key}")
+            Path(tmp).unlink(missing_ok=True)
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
             raise
