@@ -7,9 +7,13 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+
+MAX_BODY = 1024 * 1024  # ローカルAPIの入力上限
+ALLOWED_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 from .db import PhotoDB
 from .detect import detect
@@ -93,9 +97,34 @@ def make_handler(app: App):
         def log_message(self, *args):  # 静かに
             pass
 
+        def _security_headers(self):
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy",
+                             "default-src 'self'; script-src 'unsafe-inline'; "
+                             "style-src 'unsafe-inline'; img-src 'self' data:")
+            self.send_header("Referrer-Policy", "no-referrer")
+
+        def _host_ok(self) -> bool:
+            """DNSリバインディング・外部サイトからの操作（CSRF）を防ぐ。
+
+            bind は 127.0.0.1 のみだが、ブラウザ経由で他サイトから
+            localhost へ POST される可能性があるため Host/Origin を確認する。
+            """
+            host = (self.headers.get("Host") or "").strip().lower()
+            hostname = host.rsplit(":", 1)[0].strip("[]") if host else ""
+            if hostname not in ALLOWED_HOSTS:
+                return False
+            origin = self.headers.get("Origin")
+            if origin:
+                o = urlparse(origin)
+                if o.scheme != "http" or (o.hostname or "") not in ALLOWED_HOSTS:
+                    return False
+            return True
+
         def _json(self, obj, status=200):
             body = json.dumps(obj, ensure_ascii=False).encode()
             self.send_response(status)
+            self._security_headers()
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -105,18 +134,35 @@ def make_handler(app: App):
             data = path.read_bytes()
             ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
             self.send_response(200)
+            self._security_headers()
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
 
         def _body_json(self) -> dict:
-            length = int(self.headers.get("Content-Length") or 0)
+            ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip()
+            if ctype != "application/json":
+                raise ValueError("Content-Type: application/json が必要です")
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                raise ValueError("Content-Length が不正です")
+            if length < 0 or length > MAX_BODY:
+                raise ValueError("リクエストが大きすぎます")
             if not length:
                 return {}
-            return json.loads(self.rfile.read(length) or b"{}")
+            try:
+                data = json.loads(self.rfile.read(length) or b"{}")
+            except (ValueError, UnicodeDecodeError):
+                raise ValueError("JSONとして読み取れませんでした")
+            if not isinstance(data, dict):
+                raise ValueError("JSONオブジェクトが必要です")
+            return data
 
         def do_GET(self):
+            if not self._host_ok():
+                return self._json({"error": "許可されていないアクセスです"}, 403)
             url = urlparse(self.path)
             q = parse_qs(url.query)
             try:
@@ -127,9 +173,22 @@ def make_handler(app: App):
                 if url.path == "/api/detect":
                     return self._json(detect())
                 if url.path == "/api/photos":
-                    return self._json(app.db.list_photos(
+                    def _int_param(name):
+                        v = (q.get(name) or [None])[0]
+                        return int(v) if v not in (None, "") else None
+                    photos = app.db.list_photos(
                         month=(q.get("month") or [None])[0],
-                        query=(q.get("q") or [None])[0]))
+                        query=(q.get("q") or [None])[0],
+                        album_id=_int_param("album"),
+                        tag_id=_int_param("tag"),
+                        favorite_only=(q.get("favorite") or ["0"])[0] == "1")
+                    for ph in photos:
+                        ph.pop("source_path", None)  # 実パスはAPIで返さない
+                    return self._json(photos)
+                if url.path == "/api/albums":
+                    return self._json(app.db.list_albums())
+                if url.path == "/api/tags":
+                    return self._json(app.db.list_tags())
                 if url.path.startswith("/api/thumb/"):
                     pid = int(url.path.rsplit("/", 1)[1])
                     thumb = app.service.thumbnail_path(pid, app.storage())
@@ -145,6 +204,7 @@ def make_handler(app: App):
                     if copy and copy["status"] == "done":
                         data = app.storage().read_bytes(copy["key"])
                         self.send_response(200)
+                        self._security_headers()
                         self.send_header("Content-Type",
                                          mimetypes.guess_type(photo["filename"])[0]
                                          or "application/octet-stream")
@@ -160,11 +220,52 @@ def make_handler(app: App):
                 return self._json({"error": str(e)}, 500)
 
         def do_POST(self):
+            if not self._host_ok():
+                return self._json({"error": "許可されていないアクセスです"}, 403)
             url = urlparse(self.path)
             try:
                 if url.path == "/api/settings":
                     return self._json(app.update_settings(self._body_json()))
+                if url.path in ("/api/albums", "/api/tags"):
+                    data = self._body_json()
+                    create = app.db.create_album if url.path == "/api/albums" \
+                        else app.db.create_tag
+                    return self._json(create(data.get("name", "")))
+                m = re.fullmatch(r"/api/(albums|tags)/(\d+)/(rename|delete|photos)",
+                                 url.path)
+                if m:
+                    kind, item_id, action = m.group(1), int(m.group(2)), m.group(3)
+                    data = self._body_json()
+                    if action == "rename":
+                        rename = app.db.rename_album if kind == "albums" \
+                            else app.db.rename_tag
+                        return self._json(rename(item_id, data.get("name", "")))
+                    if action == "delete":
+                        if not data.get("confirmed"):
+                            return self._json({"error": "確認が必要です"}, 400)
+                        delete = app.db.delete_album if kind == "albums" \
+                            else app.db.delete_tag
+                        if not delete(item_id):
+                            return self._json({"error": "対象が見つかりません"}, 404)
+                        return self._json({"deleted": True})
+                    setter = app.db.set_album_photos if kind == "albums" \
+                        else app.db.set_tag_photos
+                    add = data.get("action", "add") == "add"
+                    changed = setter(item_id, data.get("photo_ids") or [], add=add)
+                    return self._json({"changed": changed})
+                m = re.fullmatch(r"/api/photos/(\d+)/(favorite|memo)", url.path)
+                if m:
+                    pid, action = int(m.group(1)), m.group(2)
+                    data = self._body_json()
+                    if action == "favorite":
+                        ok = app.db.set_favorite(pid, bool(data.get("favorite")))
+                    else:
+                        ok = app.db.set_memo(pid, data.get("memo", ""))
+                    if not ok:
+                        return self._json({"error": "写真がありません"}, 404)
+                    return self._json({"ok": True})
                 if url.path == "/api/import":
+                    self._body_json()
                     s = app.settings()
                     if not s["source_dir"]:
                         return self._json(
@@ -174,6 +275,7 @@ def make_handler(app: App):
                         free_only=s["free_only"])
                     return self._json(result.as_dict())
                 if url.path == "/api/retry":
+                    self._body_json()
                     s = app.settings()
                     result = app.service.retry_failed(
                         app.storage(), free_only=s["free_only"])
@@ -185,7 +287,7 @@ def make_handler(app: App):
                     return self._json(
                         {"deleted": app.service.clear_cache(confirmed=True)})
                 return self._json({"error": "not found"}, 404)
-            except StorageError as e:
+            except (StorageError, ValueError) as e:
                 return self._json({"error": str(e)}, 400)
             except Exception as e:
                 return self._json({"error": str(e)}, 500)

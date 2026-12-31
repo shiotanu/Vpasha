@@ -17,7 +17,10 @@ main{max-width:1100px;margin:0 auto;padding:16px 20px 60px}
 .panel{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:16px}
 .panel h2{font-size:15px;margin:0 0 12px}
 label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
-input[type=text],input[type=number],select{width:100%;padding:9px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text)}
+input[type=text],input[type=number],select,textarea{width:100%;padding:9px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text)}
+.chip{display:inline-block;background:var(--border);border-radius:999px;padding:2px 10px;font-size:12px;margin:2px}
+.chip button{background:none;color:inherit;padding:0 2px;font-size:12px}
+#lightbox .panel{max-width:640px;width:94vw;max-height:38vh;overflow:auto;text-align:left}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .bar{height:10px;background:var(--border);border-radius:5px;overflow:hidden;margin:6px 0}
 .bar>div{height:100%;background:var(--accent)}
@@ -76,21 +79,57 @@ input[type=text],input[type=number],select{width:100%;padding:9px;border:1px sol
     </div>
   </section>
 
+  <section class="panel">
+    <h2>アルバムとタグ</h2>
+    <p class="small">写真の実体はコピーされず、分類だけが付きます。付け外しはいつでも戻せます。</p>
+    <div class="row">
+      <input type="text" id="newAlbum" placeholder="新しいアルバム名" style="width:200px">
+      <button class="sub" id="addAlbumBtn">アルバムを作る</button>
+      <input type="text" id="newTag" placeholder="新しいタグ名" style="width:200px">
+      <button class="sub" id="addTagBtn">タグを作る</button>
+    </div>
+    <div id="albumList" style="margin-top:8px"></div>
+    <div id="tagList"></div>
+  </section>
+
   <section>
     <div class="row">
       <h2 style="font-size:16px;flex:1;margin:8px 0">すべての写真</h2>
-      <input type="text" id="search" placeholder="ファイル名で検索" style="width:220px">
+      <select id="albumFilter" style="width:170px"><option value="">すべてのアルバム</option></select>
+      <select id="tagFilter" style="width:150px"><option value="">すべてのタグ</option></select>
+      <label class="switch" style="margin:0"><input type="checkbox" id="favFilter"> お気に入り</label>
+      <input type="text" id="search" placeholder="ファイル名・メモ・タグで検索" style="width:220px">
     </div>
     <div id="gallery"><p class="small">読み込み中…</p></div>
   </section>
 </main>
-<div id="lightbox"><img alt=""><div class="meta"></div></div>
+<div id="lightbox"><img alt=""><div class="meta"></div>
+  <div class="panel" id="lbPanel">
+    <div class="row">
+      <button class="sub" id="favBtn">☆ お気に入り</button>
+      <span id="lbChips"></span>
+    </div>
+    <label>メモ</label>
+    <textarea id="memoText" rows="2" maxlength="2000"></textarea>
+    <div class="row" style="margin-top:8px"><button class="sub" id="memoBtn">メモを保存</button></div>
+    <label>アルバムに入れる／出す</label>
+    <div class="row"><select id="lbAlbum" style="width:220px"></select>
+      <button class="sub" id="lbAlbumAdd">入れる</button>
+      <button class="sub" id="lbAlbumRemove">出す</button></div>
+    <label>タグを付ける／外す</label>
+    <div class="row"><select id="lbTag" style="width:220px"></select>
+      <button class="sub" id="lbTagAdd">付ける</button>
+      <button class="sub" id="lbTagRemove">外す</button></div>
+  </div>
+</div>
 <div id="toast"></div>
 <script>
 const $=id=>document.getElementById(id);
 const fmt=n=>n==null?"不明":n>=1e9?(n/1e9).toFixed(2)+" GB":n>=1e6?(n/1e6).toFixed(1)+" MB":n>=1e3?(n/1e3).toFixed(1)+" KB":n+" B";
 function toast(msg){const t=$("toast");t.textContent=msg;t.style.display="block";setTimeout(()=>t.style.display="none",3500)}
 async function api(path,opts){const r=await fetch(path,opts);const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);return d}
+const post=(path,data={})=>api(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
+let albums=[],tags=[],currentPhoto=null;
 function applyTheme(dark){document.body.classList.toggle("dark",dark);$("themeBtn").textContent=dark?"☀️ ライト":"🌙 ダーク";localStorage.setItem("theme",dark?"dark":"light")}
 applyTheme(localStorage.getItem("theme")==="dark");
 $("themeBtn").onclick=()=>applyTheme(!document.body.classList.contains("dark"));
@@ -106,8 +145,12 @@ async function loadStatus(){
   $("quotaMb").value=s.quota_mb||0;$("freeOnly").checked=s.free_only;$("watch").checked=s.watch_enabled;
 }
 async function loadGallery(){
-  const q=$("search").value.trim();
-  const photos=await api("/api/photos"+(q?("?q="+encodeURIComponent(q)):""));
+  const params=new URLSearchParams();
+  const q=$("search").value.trim(); if(q)params.set("q",q);
+  if($("albumFilter").value)params.set("album",$("albumFilter").value);
+  if($("tagFilter").value)params.set("tag",$("tagFilter").value);
+  if($("favFilter").checked)params.set("favorite","1");
+  const photos=await api("/api/photos?"+params.toString());
   const g=$("gallery");g.innerHTML="";
   if(!photos.length){g.innerHTML='<p class="small">まだ写真がありません。設定でフォルダを指定して「写真を取り込む」を押してください。</p>';return}
   let month="";
@@ -116,14 +159,60 @@ async function loadGallery(){
     if(m!==month){month=m;const h=document.createElement("div");h.className="month";h.textContent=m.replace("-","年")+"月";g.appendChild(h);
       const grid=document.createElement("div");grid.className="grid";grid.id="grid-"+m;g.appendChild(grid)}
     const fig=document.createElement("figure");
-    fig.innerHTML=`<img loading="lazy" src="/api/thumb/${p.id}" alt=""><figcaption>${p.taken_at.slice(0,16).replace("T"," ")} ${p.filename}</figcaption>`;
+    fig.innerHTML=`<img loading="lazy" src="/api/thumb/${p.id}" alt=""><figcaption>${p.favorite?"★ ":""}${p.taken_at.slice(0,16).replace("T"," ")} ${p.filename}</figcaption>`;
+    const cap=fig.querySelector("figcaption");
+    for(const name of [...(p.albums||[]),...(p.tags||[])]){
+      const chip=document.createElement("span");chip.className="chip";chip.textContent=name;cap.appendChild(chip)}
     fig.onclick=()=>{const lb=$("lightbox");lb.querySelector("img").src="/api/photo/"+p.id;
       lb.querySelector(".meta").textContent=`${p.filename} ／ ${p.taken_at.replace("T"," ")} ／ ${fmt(p.size)}`+(p.width?` ／ ${p.width}×${p.height}`:"");
-      lb.classList.add("open")};
+      currentPhoto=p;renderLb();lb.classList.add("open")};
     document.getElementById("grid-"+m).appendChild(fig);
   }
 }
-$("lightbox").onclick=()=>$("lightbox").classList.remove("open");
+$("lightbox").onclick=e=>{if(e.target.id==="lightbox")$("lightbox").classList.remove("open")};
+function renderLb(){
+  if(!currentPhoto)return;
+  $("favBtn").textContent=currentPhoto.favorite?"★ お気に入り中":"☆ お気に入り";
+  $("memoText").value=currentPhoto.memo||"";
+  const chips=$("lbChips");chips.innerHTML="";
+  for(const name of [...(currentPhoto.albums||[]),...(currentPhoto.tags||[])]){
+    const c=document.createElement("span");c.className="chip";c.textContent=name;chips.appendChild(c)}
+}
+async function loadAlbumsTags(){
+  albums=await api("/api/albums");tags=await api("/api/tags");
+  const fill=(sel,items,label)=>{const v=sel.value;sel.innerHTML="";
+    const o=document.createElement("option");o.value="";o.textContent=label;sel.appendChild(o);
+    for(const it of items){const op=document.createElement("option");op.value=it.id;
+      op.textContent=`${it.name}（${it.photo_count}）`;sel.appendChild(op)}sel.value=v};
+  fill($("albumFilter"),albums,"すべてのアルバム");fill($("tagFilter"),tags,"すべてのタグ");
+  fill($("lbAlbum"),albums,"アルバムを選ぶ");fill($("lbTag"),tags,"タグを選ぶ");
+  const renderList=(el,items,kind)=>{el.innerHTML="";
+    for(const it of items){const c=document.createElement("span");c.className="chip";
+      c.textContent=`${it.name}（${it.photo_count}）`;
+      const del=document.createElement("button");del.textContent="×";del.title="分類だけ削除（写真は消えません）";
+      del.onclick=async()=>{if(!confirm(`「${it.name}」を削除しますか？写真そのものは消えません`))return;
+        await post(`/api/${kind}/${it.id}/delete`,{confirmed:true});loadAlbumsTags();loadGallery()};
+      c.appendChild(del);el.appendChild(c)}};
+  renderList($("albumList"),albums,"albums");renderList($("tagList"),tags,"tags");
+}
+$("addAlbumBtn").onclick=async()=>{try{await post("/api/albums",{name:$("newAlbum").value});
+  $("newAlbum").value="";loadAlbumsTags()}catch(e){toast(e.message)}};
+$("addTagBtn").onclick=async()=>{try{await post("/api/tags",{name:$("newTag").value});
+  $("newTag").value="";loadAlbumsTags()}catch(e){toast(e.message)}};
+$("albumFilter").onchange=loadGallery;$("tagFilter").onchange=loadGallery;$("favFilter").onchange=loadGallery;
+$("favBtn").onclick=async()=>{if(!currentPhoto)return;
+  await post(`/api/photos/${currentPhoto.id}/favorite`,{favorite:!currentPhoto.favorite});
+  currentPhoto.favorite=!currentPhoto.favorite;renderLb();loadGallery()};
+$("memoBtn").onclick=async()=>{if(!currentPhoto)return;
+  await post(`/api/photos/${currentPhoto.id}/memo`,{memo:$("memoText").value});
+  currentPhoto.memo=$("memoText").value;toast("メモを保存しました")};
+const linkAction=(sel,kind,action)=>async()=>{if(!currentPhoto||!$(sel).value)return;
+  await post(`/api/${kind}/${$(sel).value}/photos`,{photo_ids:[currentPhoto.id],action});
+  toast(action==="add"?"付けました":"外しました");loadAlbumsTags();loadGallery()};
+$("lbAlbumAdd").onclick=linkAction("lbAlbum","albums","add");
+$("lbAlbumRemove").onclick=linkAction("lbAlbum","albums","remove");
+$("lbTagAdd").onclick=linkAction("lbTag","tags","add");
+$("lbTagRemove").onclick=linkAction("lbTag","tags","remove");
 $("search").oninput=()=>loadGallery();
 $("detectBtn").onclick=async()=>{
   const r=await api("/api/detect");
@@ -132,30 +221,30 @@ $("detectBtn").onclick=async()=>{
   if(found)$("sourceDir").value=found.path;
 };
 $("saveBtn").onclick=async()=>{
-  try{await api("/api/settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({
+  try{await post("/api/settings",{
     source_dir:$("sourceDir").value,dest_dir:$("destDir").value,quota_mb:+$("quotaMb").value,
-    free_only:$("freeOnly").checked,watch_enabled:$("watch").checked})});
+    free_only:$("freeOnly").checked,watch_enabled:$("watch").checked});
     toast("設定を保存しました");loadStatus();
   }catch(e){toast("保存できませんでした: "+e.message)}
 };
 $("importBtn").onclick=async()=>{
   $("importBtn").disabled=true;toast("取り込み中…");
-  try{const r=await api("/api/import",{method:"POST"});
+  try{const r=await post("/api/import");
     toast(`取り込み ${r.imported} 枚／重複 ${r.duplicates} 枚／失敗 ${r.failed} 枚`);
-    loadStatus();loadGallery();
+    loadStatus();loadAlbumsTags();loadGallery();
   }catch(e){toast("取り込みに失敗しました: "+e.message)}
   $("importBtn").disabled=false;
 };
 $("retryBtn").onclick=async()=>{
-  const r=await api("/api/retry",{method:"POST"});
-  toast(`再試行: 成功 ${r.imported} 枚／失敗 ${r.failed} 枚`);loadStatus();loadGallery();
+  const r=await post("/api/retry");
+  toast(`再試行: 成功 ${r.imported} 枚／失敗 ${r.failed} 枚`);loadStatus();loadAlbumsTags();loadGallery();
 };
 $("cacheBtn").onclick=async()=>{
   if(!confirm("サムネイルキャッシュを削除しますか？（写真そのものは消えません）"))return;
-  const r=await api("/api/cache/clear",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({confirmed:true})});
+  const r=await post("/api/cache/clear",{confirmed:true});
   toast(`キャッシュを ${r.deleted} 件削除しました`);loadStatus();
 };
-loadStatus();loadGallery();
+loadStatus();loadAlbumsTags();loadGallery();
 </script>
 </body>
 </html>
