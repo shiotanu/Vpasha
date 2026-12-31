@@ -159,7 +159,10 @@ async function loadGallery(){
     if(m!==month){month=m;const h=document.createElement("div");h.className="month";h.textContent=m.replace("-","年")+"月";g.appendChild(h);
       const grid=document.createElement("div");grid.className="grid";grid.id="grid-"+m;g.appendChild(grid)}
     const fig=document.createElement("figure");
-    fig.innerHTML=`<img loading="lazy" src="/api/thumb/${p.id}" alt=""><figcaption>${p.favorite?"★ ":""}${p.taken_at.slice(0,16).replace("T"," ")} ${p.filename}</figcaption>`;
+    const img=document.createElement("img");img.loading="lazy";img.src="/api/thumb/"+p.id;img.alt="";
+    const figcap=document.createElement("figcaption");
+    figcap.textContent=(p.favorite?"★ ":"")+p.taken_at.slice(0,16).replace("T"," ")+" "+p.filename;
+    fig.append(img,figcap);
     const cap=fig.querySelector("figcaption");
     for(const name of [...(p.albums||[]),...(p.tags||[])]){
       const chip=document.createElement("span");chip.className="chip";chip.textContent=name;cap.appendChild(chip)}
