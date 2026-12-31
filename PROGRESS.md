@@ -1,4 +1,4 @@
-# PROGRESS（2027-01-01 Phase 2 アルバム・タグ時点）
+# PROGRESS（2027-01-01 PR #1〜#5 マージ時点）
 
 ## 実装済み
 - VRChat 写真フォルダ自動検出（Pictures/VRChat、OneDrive配下候補含む）+ 手動指定
@@ -38,5 +38,18 @@
   POSTはJSON必須、入力上限、セキュリティヘッダー追加。
   写真一覧APIから実パス（source_path）を返さないようにした
 
+## マージと Windows 検証（2027-01-01）
+- PR #1（REQUIREMENTS.md）、#2（Phase 2 + Phase 1 再検証修正）、
+  #3（Windows テスト修正）、#4（Windows 11 検証記録）、
+  #5（Windows で Phase 2 テストの一時DBを削除前に閉じる修正）を
+  レビューのうえ main にマージ
+- Windows 11 / Python 3.14.6 / Pillow なしで Phase 1 の起動・ダミー取り込み・
+  監視・重複・容量上限時の元画像保持と再試行を確認。テスト14件全通過
+  （詳細は WINDOWS_TESTING.md）
+- Phase 2 を含めたテスト25件は、PR #5 の修正後に Windows でも全通過を確認
+  （Edge の実画面と Pillow 導入時の分岐は未確認）
+- マージ後の組み合わせで Ubuntu の自動テスト25件全通過を確認
+
 ## 未実装・未検証
-KNOWN_ISSUES.md 参照（Windows実機、実VRChatフォルダ、OneDrive連携など）
+KNOWN_ISSUES.md 参照（Edge 実画面、Pillow 分岐、実VRChatフォルダ、
+OneDrive連携、ライセンス、配布形態など）
