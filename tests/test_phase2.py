@@ -25,18 +25,17 @@ from make_dummy import make_dummy_photos, png_bytes
 class Phase2Test(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
         root = Path(self.tmp.name)
         self.root = root
         self.src = root / "src"
         self.photos = make_dummy_photos(self.src, 6)
         self.db = PhotoDB(root / "library.db")
+        self.addCleanup(self.db.conn.close)
         self.service = PhotoService(self.db, root / "thumbs")
         self.local = LocalStorage(root / "dest")
         self.service.import_dir(self.src, self.local)
         self.ids = [p["id"] for p in self.db.list_photos()]
-
-    def tearDown(self):
-        self.tmp.cleanup()
 
     # -- Phase 2: 仮想アルバム・タグ ------------------------------------
     def test_album_tag_do_not_copy_files(self):
@@ -111,6 +110,7 @@ class Phase2Test(unittest.TestCase):
         conn.commit()
         conn.close()
         db = PhotoDB(path)
+        self.addCleanup(db.conn.close)
         self.assertEqual(db.list_albums(), [])
         self.assertEqual(db.list_photos(), [])
 
@@ -187,17 +187,17 @@ class Phase2Test(unittest.TestCase):
 class ApiSecurityTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
         self.app = App(Path(self.tmp.name) / "data")
+        self.addCleanup(self.app.db.conn.close)
         self.server = ThreadingHTTPServer(("127.0.0.1", 0),
                                           make_handler(self.app))
+        self.addCleanup(self.server.server_close)
         self.port = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever,
                                        daemon=True)
         self.thread.start()
-
-    def tearDown(self):
-        self.server.shutdown(); self.server.server_close()
-        self.tmp.cleanup()
+        self.addCleanup(self.server.shutdown)
 
     def request(self, method, path, body=None, headers=None):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
