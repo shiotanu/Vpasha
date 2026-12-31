@@ -2,6 +2,7 @@
 
 実行: python -m unittest discover -s tests -v
 """
+import importlib.util
 import sys
 import tempfile
 import unittest
@@ -21,15 +22,15 @@ from make_dummy import make_dummy_photos, png_bytes
 class Phase1Test(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
         root = Path(self.tmp.name)
         self.src = root / "src"
         self.photos = make_dummy_photos(self.src, 6)
         self.db = PhotoDB(root / "library.db")
+        # Windows では一時フォルダの削除前に DB を閉じる（登録の逆順に実行）。
+        self.addCleanup(self.db.conn.close)
         self.service = PhotoService(self.db, root / "thumbs")
         self.local = LocalStorage(root / "dest")
-
-    def tearDown(self):
-        self.tmp.cleanup()
 
     # 正常取り込み・日時整理・元画像保持
     def test_import_and_original_kept(self):
@@ -131,7 +132,16 @@ class Phase1Test(unittest.TestCase):
         self.assertTrue(Path(thumb).is_file())
         with self.assertRaises(StorageError):
             self.service.clear_cache()  # 確認なしは不可
-        self.assertGreaterEqual(self.service.clear_cache(confirmed=True), 1)
+        if importlib.util.find_spec("PIL") is None:
+            self.assertEqual(thumb, Path(self.db.get_photo(pid)["source_path"]))
+            self.assertEqual(self.service.cache_status()["files"], 0)
+            # 原寸表示でもキャッシュ削除の動作を検証する。
+            (self.service.thumb_dir / "dummy.jpg").write_bytes(b"cache")
+        else:
+            self.assertEqual(thumb.parent, self.service.thumb_dir)
+        self.assertEqual(self.service.clear_cache(confirmed=True), 1)
+        self.assertEqual(self.service.cache_status()["files"], 0)
+        self.assertTrue(all(p.is_file() for p in self.photos))
 
     # 自動検出ロジック
     def test_detect_candidates(self):
