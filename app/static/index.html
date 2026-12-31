@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ぶいぱしゃ</title>
+<style>
+:root{--bg:#f6f6f8;--card:#fff;--text:#1c1c22;--muted:#6b6b78;--accent:#4a6cf7;--border:#e2e2ea;--danger:#c0392b}
+body.dark{--bg:#14141a;--card:#1f1f28;--text:#f0f0f5;--muted:#a0a0b0;--accent:#7d9bff;--border:#33333f}
+*{box-sizing:border-box}body{margin:0;font-family:"Hiragino Sans","Noto Sans JP","Yu Gothic UI",sans-serif;background:var(--bg);color:var(--text)}
+header{display:flex;align-items:center;gap:12px;padding:14px 20px;position:sticky;top:0;background:var(--bg);z-index:5;border-bottom:1px solid var(--border)}
+header h1{font-size:18px;margin:0;flex:1}
+button{background:var(--accent);color:#fff;border:0;border-radius:10px;padding:9px 16px;cursor:pointer;font-size:14px}
+button.sub{background:var(--card);color:var(--text);border:1px solid var(--border)}
+button:disabled{opacity:.5;cursor:default}
+main{max-width:1100px;margin:0 auto;padding:16px 20px 60px}
+.panel{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:16px}
+.panel h2{font-size:15px;margin:0 0 12px}
+label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
+input[type=text],input[type=number],select{width:100%;padding:9px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.bar{height:10px;background:var(--border);border-radius:5px;overflow:hidden;margin:6px 0}
+.bar>div{height:100%;background:var(--accent)}
+.small{font-size:12px;color:var(--muted)}
+.month{font-size:15px;margin:22px 0 10px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.grid figure{margin:0;cursor:pointer}
+.grid img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px;background:var(--border);display:block}
+.grid figcaption{font-size:11px;color:var(--muted);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#lightbox{position:fixed;inset:0;background:rgba(0,0,0,.9);display:none;align-items:center;justify-content:center;flex-direction:column;z-index:20}
+#lightbox.open{display:flex}
+#lightbox img{max-width:94vw;max-height:82vh;border-radius:8px}
+#lightbox .meta{color:#eee;font-size:13px;margin-top:12px;text-align:center}
+#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--text);color:var(--bg);padding:10px 18px;border-radius:10px;display:none;z-index:30;font-size:14px}
+.switch{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--text);margin-top:12px}
+</style>
+</head>
+<body>
+<header>
+  <h1>📸 ぶいぱしゃ</h1>
+  <button class="sub" id="themeBtn">🌙 ダーク</button>
+  <button id="importBtn">写真を取り込む</button>
+</header>
+<main>
+  <section class="panel" id="statusPanel">
+    <h2>保存先と容量</h2>
+    <div id="capacity" class="small">読み込み中…</div>
+    <div class="bar"><div id="capBar" style="width:0%"></div></div>
+    <div id="libStatus" class="small"></div>
+    <div class="row" style="margin-top:10px">
+      <button class="sub" id="retryBtn">失敗した保存を再試行</button>
+      <button class="sub" id="cacheBtn">サムネイルキャッシュを削除</button>
+      <span class="small" id="cacheStatus"></span>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>設定</h2>
+    <label>VRChat 写真フォルダ（取り込み元）</label>
+    <input type="text" id="sourceDir" placeholder="例: C:\Users\名前\Pictures\VRChat">
+    <div class="row" style="margin-top:8px">
+      <button class="sub" id="detectBtn">自動検出</button>
+      <span class="small" id="detectResult"></span>
+    </div>
+    <label>保存先フォルダ（コピー先。元画像は削除されません）</label>
+    <input type="text" id="destDir" placeholder="例: D:\VRChatPhotos">
+    <label>保存先の上限（MB、0 = ディスク容量まで）。無料枠に合わせたい場合に設定</label>
+    <input type="number" id="quotaMb" min="0" value="0">
+    <label class="switch"><input type="checkbox" id="freeOnly" checked>
+      無料枠限定モード（容量が不明・不足のときは保存を止め、元画像を保持します）</label>
+    <label class="switch"><input type="checkbox" id="watch">
+      新しい写真を自動で取り込む（フォルダ監視）</label>
+    <div class="row" style="margin-top:14px">
+      <button id="saveBtn">設定を保存</button>
+      <span class="small">保存先を変更しても、既に保存済みの写真は移動しません。</span>
+    </div>
+  </section>
+
+  <section>
+    <div class="row">
+      <h2 style="font-size:16px;flex:1;margin:8px 0">すべての写真</h2>
+      <input type="text" id="search" placeholder="ファイル名で検索" style="width:220px">
+    </div>
+    <div id="gallery"><p class="small">読み込み中…</p></div>
+  </section>
+</main>
+<div id="lightbox"><img alt=""><div class="meta"></div></div>
+<div id="toast"></div>
+<script>
+const $=id=>document.getElementById(id);
+const fmt=n=>n==null?"不明":n>=1e9?(n/1e9).toFixed(2)+" GB":n>=1e6?(n/1e6).toFixed(1)+" MB":n>=1e3?(n/1e3).toFixed(1)+" KB":n+" B";
+function toast(msg){const t=$("toast");t.textContent=msg;t.style.display="block";setTimeout(()=>t.style.display="none",3500)}
+async function api(path,opts){const r=await fetch(path,opts);const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);return d}
+function applyTheme(dark){document.body.classList.toggle("dark",dark);$("themeBtn").textContent=dark?"☀️ ライト":"🌙 ダーク";localStorage.setItem("theme",dark?"dark":"light")}
+applyTheme(localStorage.getItem("theme")==="dark");
+$("themeBtn").onclick=()=>applyTheme(!document.body.classList.contains("dark"));
+
+async function loadStatus(){
+  const s=await api("/api/status");
+  const c=s.capacity;
+  $("capacity").textContent=`保存先: ${s.dest_dir} ／ 使用 ${fmt(c.used_bytes)} / 全体 ${fmt(c.total_bytes)}（空き ${fmt(c.free_bytes)}）`+(c.quota_bytes?` ／ 設定上限 ${fmt(c.quota_bytes)}`:"");
+  if(c.total_bytes)$("capBar").style.width=Math.min(100,c.used_bytes/c.total_bytes*100)+"%";
+  $("libStatus").textContent=`ライブラリ: ${s.photo_count} 枚（${fmt(s.total_size)}）／ 監視: ${s.watching?"オン":"オフ"} ／ 無料枠限定モード: ${s.free_only?"オン":"オフ"}`;
+  $("cacheStatus").textContent=`キャッシュ ${s.cache.files} 件・${fmt(s.cache.bytes)}`;
+  $("sourceDir").value=s.source_dir||"";$("destDir").value=s.dest_dir||"";
+  $("quotaMb").value=s.quota_mb||0;$("freeOnly").checked=s.free_only;$("watch").checked=s.watch_enabled;
+}
+async function loadGallery(){
+  const q=$("search").value.trim();
+  const photos=await api("/api/photos"+(q?("?q="+encodeURIComponent(q)):""));
+  const g=$("gallery");g.innerHTML="";
+  if(!photos.length){g.innerHTML='<p class="small">まだ写真がありません。設定でフォルダを指定して「写真を取り込む」を押してください。</p>';return}
+  let month="";
+  for(const p of photos){
+    const m=p.taken_at.slice(0,7);
+    if(m!==month){month=m;const h=document.createElement("div");h.className="month";h.textContent=m.replace("-","年")+"月";g.appendChild(h);
+      const grid=document.createElement("div");grid.className="grid";grid.id="grid-"+m;g.appendChild(grid)}
+    const fig=document.createElement("figure");
+    fig.innerHTML=`<img loading="lazy" src="/api/thumb/${p.id}" alt=""><figcaption>${p.taken_at.slice(0,16).replace("T"," ")} ${p.filename}</figcaption>`;
+    fig.onclick=()=>{const lb=$("lightbox");lb.querySelector("img").src="/api/photo/"+p.id;
+      lb.querySelector(".meta").textContent=`${p.filename} ／ ${p.taken_at.replace("T"," ")} ／ ${fmt(p.size)}`+(p.width?` ／ ${p.width}×${p.height}`:"");
+      lb.classList.add("open")};
+    document.getElementById("grid-"+m).appendChild(fig);
+  }
+}
+$("lightbox").onclick=()=>$("lightbox").classList.remove("open");
+$("search").oninput=()=>loadGallery();
+$("detectBtn").onclick=async()=>{
+  const r=await api("/api/detect");
+  const found=r.find(x=>x.exists);
+  $("detectResult").textContent=r.map(x=>`${x.path}: ${x.exists?x.photo_count+" 枚":"見つかりません"}`).join(" ／ ");
+  if(found)$("sourceDir").value=found.path;
+};
+$("saveBtn").onclick=async()=>{
+  try{await api("/api/settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({
+    source_dir:$("sourceDir").value,dest_dir:$("destDir").value,quota_mb:+$("quotaMb").value,
+    free_only:$("freeOnly").checked,watch_enabled:$("watch").checked})});
+    toast("設定を保存しました");loadStatus();
+  }catch(e){toast("保存できませんでした: "+e.message)}
+};
+$("importBtn").onclick=async()=>{
+  $("importBtn").disabled=true;toast("取り込み中…");
+  try{const r=await api("/api/import",{method:"POST"});
+    toast(`取り込み ${r.imported} 枚／重複 ${r.duplicates} 枚／失敗 ${r.failed} 枚`);
+    loadStatus();loadGallery();
+  }catch(e){toast("取り込みに失敗しました: "+e.message)}
+  $("importBtn").disabled=false;
+};
+$("retryBtn").onclick=async()=>{
+  const r=await api("/api/retry",{method:"POST"});
+  toast(`再試行: 成功 ${r.imported} 枚／失敗 ${r.failed} 枚`);loadStatus();loadGallery();
+};
+$("cacheBtn").onclick=async()=>{
+  if(!confirm("サムネイルキャッシュを削除しますか？（写真そのものは消えません）"))return;
+  const r=await api("/api/cache/clear",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({confirmed:true})});
+  toast(`キャッシュを ${r.deleted} 件削除しました`);loadStatus();
+};
+loadStatus();loadGallery();
+</script>
+</body>
+</html>

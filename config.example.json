@@ -1,0 +1,8 @@
+{
+  "_comment": "サンプル設定（ダミー値のみ）。実際のパス・認証情報はここに書かないこと。設定はアプリ画面から行い、ローカルDBに保存される。",
+  "source_dir": "C:\\Users\\YOUR_NAME\\Pictures\\VRChat",
+  "dest_dir": "D:\\VRChatPhotos",
+  "quota_mb": 0,
+  "free_only": true,
+  "watch_enabled": false
+}
