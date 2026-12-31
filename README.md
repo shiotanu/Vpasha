@@ -9,6 +9,7 @@ VRChatで撮影した写真を自動で取り込み、整理・閲覧・保存�
 
 ## 現在の状態
 Phase 1（基本機能）実装済み。詳細は PROGRESS.md、未検証事項は KNOWN_ISSUES.md。
+要件定義は REQUIREMENTS.md（確定要件・未確定要件・将来構想を区別して記載）。
 
 ## 起動方法
 必須依存なし（Python 3.11+ 標準ライブラリのみ）。Pillow があると
