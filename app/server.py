@@ -25,11 +25,14 @@ STATIC = Path(__file__).parent / "static" / "index.html"
 
 
 class App:
-    def __init__(self, data_dir: Path):
+    def __init__(self, data_dir: Path, cache_dir: Path | None = None):
         self.data_dir = Path(data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)
+        # キャッシュ（サムネイル）は再生成可能なので永続データと分離できる
+        self.cache_dir = Path(cache_dir) if cache_dir else \
+            self.data_dir / "thumbnails"
         self.db = PhotoDB(self.data_dir / "library.db")
-        self.service = PhotoService(self.db, self.data_dir / "thumbnails")
+        self.service = PhotoService(self.db, self.cache_dir)
         self.watcher: FolderWatcher | None = None
         self._apply_watch_setting()
 
@@ -81,6 +84,8 @@ class App:
         cap = self.storage().capacity()
         return {
             **s,
+            "data_dir": str(self.data_dir),
+            "cache_dir": str(self.cache_dir),
             "photo_count": self.db.count_photos(),
             "total_size": self.db.total_size(),
             "capacity": {"total_bytes": cap.total_bytes, "used_bytes": cap.used_bytes,
@@ -295,8 +300,9 @@ def make_handler(app: App):
     return Handler
 
 
-def serve(data_dir: Path, port: int = 8765) -> None:
-    app = App(data_dir)
+def serve(data_dir: Path, port: int = 8765,
+          cache_dir: Path | None = None) -> None:
+    app = App(data_dir, cache_dir=cache_dir)
     server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(app))
     print(f"ぶいぱしゃ: http://127.0.0.1:{port}/  （Ctrl+C で終了）")
     try:

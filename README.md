@@ -22,6 +22,13 @@ python run.py            # http://127.0.0.1:8765/ をブラウザで開く
 python run.py --port 9000 --data-dir ./data
 ```
 
+データ保存先（DB・写真）は `--data-dir` 省略時に自動で決まる
+（環境変数 `VPASHA_DATA_DIR` ＞ 実行場所の `portable` マーカーや既存
+`data/` によるポータブル運用 ＞ OS標準の場所。既存データは勝手に
+移さない）。移行はアプリ停止中に
+`python run.py --migrate-data-to <移行先> --confirm-migrate`
+（コピー＋照合、元データは消えない）。詳細は DESIGN.md。
+
 Windows 11 でも同じコマンドで起動できる（Python インストールが必要。
 exe 化は HANDOFF.md の Codex 側作業）。
 
