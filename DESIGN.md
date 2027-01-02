@@ -31,6 +31,7 @@ app/storage.py   共通インターフェース StorageBackend
                    └ （Phase 3）OneDrive / Google Drive / SFTP / WebDAV / S3 等
 app/detect.py    VRChat 写真フォルダ自動検出
 app/watcher.py   新規写真の自動検知（ポーリング、OS非依存）
+app/paths.py     永続データ保存先の解決・移行（DBより前に決める）
 app/server.py    ローカル Web UI / API（127.0.0.1 のみ）
 app/static/      日本語UI
 ```
@@ -43,6 +44,38 @@ app/static/      日本語UI
 一時ファイル経由の原子的配置／失敗は failed 記録し再試行可能／
 削除は明示確認必須／認証情報平文保存禁止／外部送信なし。
 単一保存先しかない場合の消失リスクは UI・資料で明示し、複数保存は Phase 3 で拡充。
+
+## 永続データ保存先（2027-01-02 設計・実装、app/paths.py）
+設定自体が DB 内にあるため、保存先は DB を開く前に解決する。
+実行場所の data/ を既定にすると、単一exe配布では一時展開先や
+書き込み不可フォルダになりデータを失うおそれがあるため、解決順序は
+利用者の明示指定を最優先に次のとおりとする。起動時に選択結果と
+理由（source）を表示し、挙動を透明にする。
+
+1. `--data-dir` 明示指定
+2. 環境変数 `VPASHA_DATA_DIR`
+3. ポータブル判定: 実行場所に `portable` マーカーがある、または
+   既存 `data/` がある場合は実行場所の `data/`
+   （既存 `data/library.db` がある場合は従来場所を使い続け、
+   勝手に移さない）
+4. OS標準: Windows `%LOCALAPPDATA%\Vpasha` /
+   macOS `~/Library/Application Support/Vpasha` /
+   Linux `$XDG_DATA_HOME/vpasha`（既定 `~/.local/share/vpasha`）
+
+exe化（frozen）時の実行場所は exe の隣を基準とし、一時展開先を
+基準にしない。永続データ（library.db・photos/）と再生成可能な
+キャッシュ（thumbnails/）は区別し、キャッシュは環境変数
+`VPASHA_CACHE_DIR` で分離できる（既定は従来どおり data 配下）。
+
+移行は利用者の明示確認後のみ行う
+（`python run.py --migrate-data-to <移行先> --confirm-migrate`、
+アプリ停止中に実行）。library.db と photos/ をコピーし、ファイルごとに
+サイズ+SHA-256を照合する。上書きはせず、異なる内容が移行先にあれば
+止めて利用者の判断を待つ。元データは消さないため可逆で、再実行しても
+照合のみで済む。キャッシュは再生成可能なためコピーしない。
+設定 dest_dir が旧 photos/ を指していた場合のみ、移行先DB側の設定を
+新しい photos/ に追随させる（元のDBは変更しない）。
+配布形態・ライセンスは所有者判断待ちで、ここでは決めていない。
 
 ## 完全無料運用
 無料枠限定モード標準オン。保存前に残容量・設定上限をチェックし、
